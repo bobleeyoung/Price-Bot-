@@ -107,7 +107,7 @@ I will alert you when price drops below your target!"""
                     elif text == "/list":
                         if user_id in user_watches and user_watches[user_id]:
                             msg = "Your watches:\n"
-                            for i, w in enumerate(user_watches[user_id], 1): is 
+                            for i, w in enumerate(user_watches[user_id], 1):
                                 msg += f"{i}. Target: ${w['target']}\n"
                             send(user_id, msg)
                         else:
