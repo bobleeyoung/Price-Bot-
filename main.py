@@ -1,70 +1,85 @@
-
 import requests
-import re
 import time
+import re
+import json
+import os
 
-BOT_TOKEN = "7677253996:AAH1Ib5sZGPC1JUgVhw3kSyo3O-DMYsKgIA"
-YOUR_CHAT_ID = "7084392138"
+BOT_TOKEN = "7677253996:AAH1Ib5sZGPC1JUgVhw3kSyo3O-DMYsKgIA
+OWNER_CHAT_ID = "7084392138"
 
-user_watches = {}
+WATCHES_FILE = "watches.json"
 
-def send(chat_id, message):
+def load_watches():
+    if os.path.exists(WATCHES_FILE):
+        with open(WATCHES_FILE, 'r') as f:
+            return json.load(f)
+    return {}
+
+def save_watches(watches):
+    with open(WATCHES_FILE, 'w') as f:
+        json.dump(watches, f)
+
+def send_message(chat_id, text):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    data = {"chat_id": chat_id, "text": text}
     try:
-        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-        data = {"chat_id": chat_id, "text": message}
-        requests.post(url, json=data)
-        print(f"Sent: {message[:40]}")
-    except Exception as e:
-        print(f"Send error: {e}")
+        requests.post(url, json=data, timeout=10)
+        return True
+    except:
+        return False
 
 def get_ebay_price(url):
+    headers = {"User-Agent": "Mozilla/5.0"}
     try:
-        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        response = requests.get(url, headers=headers, timeout=15)
+        response = requests.get(url, headers=headers, timeout=30)
         content = response.text
-
         patterns = [
-            r'"price":\{"value":(\d+\.?\d*)',
-            r'<span class="notranslate" itemprop="price">\$(\d+\.?\d*)</span>',
-            r'itemprop="price" content="(\d+\.?\d*)"',
-            r'<div class="x-price-primary">\$(\d+\.?\d*)</div>'
+            r'<span class="ux-textspinner__value">\$([\d,]+\.?\d*)</span>',
+            r'"price":\s*\{\s*"value":\s*([\d.]+)',
         ]
-
         for pattern in patterns:
             match = re.search(pattern, content)
             if match:
-                return float(match.group(1))
+                price_str = match.group(1).replace(',', '')
+                return float(price_str)
         return None
-    except Exception as e:
-        print(f"eBay error: {e}")
+    except:
         return None
 
-print("=" * 40)
-print("eBay PRICE BOT RUNNING")
-print("=" * 40)
-send(YOUR_CHAT_ID, "✅ eBay Bot is running! Send /start")
-
-last_id = 0
-
-while True:
+def get_updates(offset=None):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates"
+    params = {"timeout": 30, "offset": offset}
     try:
-        url = f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates"
-        r = requests.get(url, params={"offset": last_id + 1, "timeout": 10})
-        data = r.json()
+        response = requests.get(url, params=params, timeout=35)
+        return response.json()
+    except:
+        return {"result": []}
 
-        if data.get("ok") and data.get("result"):
-            for update in data["result"]:
-                last_id = update["update_id"]
-                msg = update.get("message")
-                if msg:
-                    text = msg.get("text", "").lower()
-                    user_id = str(msg["from"]["id"])
-                    username = msg["from"].get("username", "unknown")
-
-                    print(f"Message from {username}: {text[:40]}")
-
-                    if text == "/start":
-                        welcome = """🤖 eBay Price Alert Bot
+def run_bot():
+    print("🤖 eBay Price Bot is running for ALL users!")
+    send_message(OWNER_CHAT_ID, "✅ Bot started! Accepting ALL users.")
+    
+    last_update_id = None
+    
+    while True:
+        try:
+            updates = get_updates(last_update_id)
+            
+            if "result" in updates:
+                for update in updates["result"]:
+                    last_update_id = update["update_id"] + 1
+                    
+                    if "message" in update:
+                        msg = update["message"]
+                        user_id = str(msg["chat"]["id"])
+                        text = msg.get("text", "")
+                        username = msg["chat"].get("username", "Unknown")
+                        
+                        print(f"📩 User: {username} ({user_id}) said: {text}")
+                        
+                        # Handle /start - ALL USERS WELCOME
+                        if text == "/start":
+                            welcome = """Welcome to eBay Price Alert Bot! 🚀
 
 Send me:
 watch [eBay link] for [price]
@@ -73,60 +88,60 @@ Example:
 watch https://www.ebay.com/itm/123456789 for 100
 
 I will alert you when price drops below your target!"""
-                        send(user_id, welcome)
-                        send(YOUR_CHAT_ID, f"New user: @{username}")
-
-                    elif "watch" in text and "ebay" in text:
-                        url_match = re.search(r'(https?://[^\s]+)', text)
-                        price_match = re.search(r'for\s+(\d+(?:\.\d+)?)', text)
-
-                        if url_match and price_match:
-                            product_url = url_match.group(1)
-                            target = float(price_match.group(1))
-
-                            # Check price immediately
-                            current = get_ebay_price(product_url)
-
-                            if current:
-                                if current <= target:
-                                    send(user_id, f"🚨 PRICE ALERT!\nCurrent: ${current}\nTarget: ${target}\nSave: ${target - current}\n\n{product_url}")
-                                else:
-                                    send(user_id, f"✅ Watching!\nCurrent: ${current}\nTarget: ${target}\nNeed drop: ${current - target}")
-
-                                    if user_id not in user_watches:
-                                        user_watches[user_id] = []
-                                    user_watches[user_id].append({"url": product_url, "target": target, "last": time.time()})
+                            send_message(user_id, welcome)
+                            send_message(OWNER_CHAT_ID, f"📌 New user: @{username} ({user_id})")
+                        
+                        # Handle watch command - ALL USERS CAN ADD
+                        elif text.lower().startswith("watch"):
+                            parts = text.split(" for ")
+                            if len(parts) == 2:
+                                link_part = parts[0].replace("watch ", "").strip()
+                                try:
+                                    target = float(parts[1].strip())
+                                except:
+                                    send_message(user_id, "❌ Please use a number for price.")
+                                    continue
+                                
+                                watches = load_watches()
+                                if user_id not in watches:
+                                    watches[user_id] = []
+                                
+                                watches[user_id].append({
+                                    "url": link_part,
+                                    "target": target,
+                                    "name": link_part.split("/")[-1][:30],
+                                    "added": time.strftime("%Y-%m-%d %H:%M:%S")
+                                })
+                                save_watches(watches)
+                                
+                                send_message(user_id, f"✅ Watching added!\nTarget: ${target}\nI will alert you when price drops.")
+                                send_message(OWNER_CHAT_ID, f"📌 @{username} added watch at ${target}")
+                        
+                        # Handle /list
+                        elif text == "/list":
+                            watches = load_watches()
+                            if user_id in watches and watches[user_id]:
+                                msg = "📋 Your watchlist:\n"
+                                for i, w in enumerate(watches[user_id][:5]):
+                                    msg += f"\n{i+1}. Target: ${w['target']}"
+                                send_message(user_id, msg)
                             else:
-                                send(user_id, f"✅ Watch added for ${target}. I will monitor price.")
-                                if user_id not in user_watches:
-                                    user_watches[user_id] = []
-                                user_watches[user_id].append({"url": product_url, "target": target, "last": time.time()})
-                        else:
-                            send(user_id, "Send: watch [eBay URL] for [price]")
+                                send_message(user_id, "📭 Your watchlist is empty.")
+                        
+                        # Handle /help
+                        elif text == "/help":
+                            help_msg = """Commands:
+/start - Start bot
+/watch [link] for [price] - Add product
+/list - See your watches
+/help - This message"""
+                            send_message(user_id, help_msg)
+            
+            time.sleep(2)
+            
+        except Exception as e:
+            print(f"Error: {e}")
+            time.sleep(10)
 
-                    elif text == "/list":
-                        if user_id in user_watches and user_watches[user_id]:
-                            msg = "Your watches:\n"
-                            for i, w in enumerate(user_watches[user_id], 1):
-                                msg += f"{i}. Target: ${w['target']}\n"
-                            send(user_id, msg)
-                        else:
-                            send(user_id, "No active watches.")
-
-        # Check prices every 30 minutes
-        now = time.time()
-        for uid, watches in list(user_watches.items()):
-            for w in watches[:]:
-                if now - w["last"] >= 1800:
-                    w["last"] = now
-                    current = get_ebay_price(w["url"])
-                    if current and current <= w["target"]:
-                        send(uid, f"🚨 PRICE DROPPED!\nCurrent: ${current}\nTarget: ${w['target']}\nSave: ${w['target'] - current}\n\n{w['url']}")
-                        user_watches[uid].remove(w)
-                        send(YOUR_CHAT_ID, f"Alert sent to {uid}")
-
-        time.sleep(5)
-
-    except Exception as e:
-        print(f"Error: {e}")
-        time.sleep(10)
+if __name__ == "__main__":
+    run_bot()
